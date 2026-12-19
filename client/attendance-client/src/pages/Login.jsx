@@ -1,73 +1,72 @@
-import { useState, useContext } from "react";
-import { useNavigate, Link } from "react-router-dom";
-import api from "../services/api";
-import { AuthContext } from "../context/AuthContext";
-import styles from "../styles/auth.module.css";
+import { useState } from "react";
+import { Link, useLocation } from "react-router-dom";
+import useAuth from "../auth/useAuth";
+import AuthLayout from "../components/AuthLayout";
+import { Alert } from "../components/ui";
+import { getErrorMessage } from "../api/client";
 
 export default function Login() {
-  const { login } = useContext(AuthContext);
-  const navigate = useNavigate();
-
+  const { login } = useAuth();
+  const notice = useLocation().state?.notice;
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError("");
-    setLoading(true);
-
+    setSubmitting(true);
     try {
-      const res = await api.post("/login", {
-        email,
-        password,
-      });
-
-      login(res.data.accessToken); // backend sends accessToken json along with cookie in login route
-      navigate("/");
+      await login(email.trim(), password);
+      // PublicOnlyRoute redirects once the session is set.
     } catch (err) {
-      setError("Invalid email or password");
-    } finally {
-      setLoading(false);
+      setError(getErrorMessage(err, "Could not log in. Please try again."));
+      setSubmitting(false);
     }
   };
 
   return (
-    <div className={styles.container}>
-      <form className={styles.card} onSubmit={handleSubmit}>
-        <h1>Login</h1>
-        <p className={styles.tagline}>
-          Track, manage, and visualize your academic attendance.
-        </p>
+    <AuthLayout
+      title="Welcome back"
+      subtitle="Log in to keep track of your class attendance."
+      footer={
+        <>
+          New here? <Link to="/register">Create an account</Link>
+        </>
+      }
+    >
+      <form className="form" onSubmit={handleSubmit}>
+        <Alert tone="success">{!error && notice}</Alert>
+        <Alert>{error}</Alert>
 
-        {error && <p className={styles.error}>{error}</p>}
+        <label className="field">
+          <span>Email</span>
+          <input
+            type="email"
+            autoComplete="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            required
+            autoFocus
+          />
+        </label>
 
-        <input
-          type="email"
-          placeholder="Email"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          required
-        />
+        <label className="field">
+          <span>Password</span>
+          <input
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+          />
+        </label>
 
-        <input
-          type="password"
-          placeholder="Password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          required
-        />
-
-        <button disabled={loading}>
-          {loading ? "Logging in..." : "Login"}
+        <button className="btn btn-primary btn-block" disabled={submitting}>
+          {submitting ? "Logging in…" : "Log in"}
         </button>
-
-        <p className={styles.switch}>
-          Don’t have an account?{" "}
-          <Link to="/register">Register here</Link>
-        </p>
       </form>
-    </div>
+    </AuthLayout>
   );
 }

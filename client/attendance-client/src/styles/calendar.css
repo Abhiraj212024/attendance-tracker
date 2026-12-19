@@ -1,0 +1,144 @@
+/* Dark theme overrides for react-calendar (imported after its default CSS). */
+
+.calendar-card .react-calendar {
+  width: 100%;
+  max-width: 100%;
+  background: transparent;
+  border: none;
+  font-family: inherit;
+  color: var(--text);
+  line-height: 1.2;
+}
+
+/* ----- navigation ----- */
+.calendar-card .react-calendar__navigation {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: auto;
+  margin-bottom: 0.75rem;
+}
+
+.calendar-card .react-calendar__navigation button {
+  min-width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font-size: 1rem;
+}
+
+.calendar-card .react-calendar__navigation__label {
+  font-weight: 600;
+  font-size: 0.98rem !important;
+}
+
+.calendar-card .react-calendar__navigation button:enabled:hover,
+.calendar-card .react-calendar__navigation button:enabled:focus {
+  background: var(--surface-2);
+}
+
+.calendar-card .react-calendar__navigation button:disabled {
+  background: transparent;
+  color: var(--text-faint);
+}
+
+/* ----- weekday header ----- */
+.calendar-card .react-calendar__month-view__weekdays {
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.calendar-card .react-calendar__month-view__weekdays__weekday {
+  padding: 0.4rem 0;
+}
+
+.calendar-card .react-calendar__month-view__weekdays abbr {
+  text-decoration: none;
+  cursor: default;
+}
+
+/* ----- day tiles ----- */
+.calendar-card .react-calendar__month-view__days {
+  row-gap: 2px;
+}
+
+.calendar-card .react-calendar__tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 46px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font-size: 0.88rem;
+  font-variant-numeric: tabular-nums;
+  transition: background-color 0.12s;
+}
+
+.calendar-card .react-calendar__tile .tile-dot {
+  position: absolute;
+  bottom: 6px;
+}
+
+.calendar-card .react-calendar__tile:enabled:hover,
+.calendar-card .react-calendar__tile:enabled:focus {
+  background: var(--surface-2);
+}
+
+.calendar-card .react-calendar__month-view__days__day--weekend {
+  color: var(--text);
+}
+
+.calendar-card .react-calendar__month-view__days__day--neighboringMonth {
+  color: var(--text-faint);
+}
+
+.calendar-card .react-calendar__tile:disabled {
+  background: transparent;
+  color: var(--border-strong);
+  cursor: not-allowed;
+}
+
+.calendar-card .react-calendar__tile:disabled .tile-dot {
+  display: none;
+}
+
+.calendar-card .react-calendar__tile--now {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+
+.calendar-card .react-calendar__tile--now:enabled:hover,
+.calendar-card .react-calendar__tile--now:enabled:focus {
+  background: var(--surface-2);
+}
+
+.calendar-card .react-calendar__tile--active,
+.calendar-card .react-calendar__tile--active:enabled:hover,
+.calendar-card .react-calendar__tile--active:enabled:focus {
+  background: var(--primary);
+  color: var(--primary-ink);
+  font-weight: 700;
+}
+
+.calendar-card .react-calendar__tile--active .tile-dot {
+  box-shadow: 0 0 0 1.5px var(--primary-ink);
+}
+
+/* ----- year view (month picker) ----- */
+.calendar-card .react-calendar__year-view .react-calendar__tile {
+  height: 52px;
+  font-size: 0.88rem;
+}
+
+.calendar-card .react-calendar__tile--hasActive {
+  background: var(--primary-soft);
+  color: var(--primary);
+}

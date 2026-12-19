@@ -1,34 +1,21 @@
-const User = require('../models/User')
+const User = require("../models/User");
+const { REFRESH_COOKIE, baseCookieOptions } = require("../config/cookies");
+const { hashToken } = require("../utils/tokens");
 
 const handleLogout = async (req, res) => {
-    const refreshToken = req.cookies?.jwt
+  const refreshToken = req.cookies?.[REFRESH_COOKIE];
 
-    if(!refreshToken) return res.sendStatus(204);
+  if (refreshToken) {
+    // Only ends this device's session.
+    await User.updateOne(
+      { refreshTokens: hashToken(refreshToken) },
+      { $pull: { refreshTokens: hashToken(refreshToken) } }
+    );
+  }
 
-    try {
-        // find a user with this refreshToken
-        const foundUser = await User.findOne({ refreshToken }).exec()
+  // Options must match the ones used to set the cookie or browsers ignore the clear.
+  res.clearCookie(REFRESH_COOKIE, baseCookieOptions);
+  res.sendStatus(204);
+};
 
-        if(foundUser) {
-            // remove refreshToken from DB
-            foundUser.refreshToken = ""
-            await foundUser.save()
-
-        }
-
-        //clear cookie
-        res.clearCookie("jwt", {
-            httpOnly: true,
-            sameSite: "Lax", // change to None during production
-            secure: false // change to true during production
-        })
-
-        res.sendStatus(204)
-
-    } catch (error) {
-        console.error(error)
-        res.sendStatus(500)
-    }
-}
-
-module.exports = { handleLogout }
+module.exports = { handleLogout };

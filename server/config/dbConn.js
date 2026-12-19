@@ -1,12 +1,6 @@
-const mongoose = require('mongoose')
+const mongoose = require("mongoose");
 
-const connectDB = async () => {
-    try {
-        await mongoose.connect(process.env.MONGO_URI)
-    } catch (error) {
-        console.log(error)
-        console.error(error)
-    }
-}
+const connectDB = (uri = process.env.MONGO_URI) =>
+  mongoose.connect(uri, { serverSelectionTimeoutMS: 10000 });
 
-module.exports = connectDB
+module.exports = connectDB;

@@ -1,50 +1,33 @@
-require('dotenv').config();
-const mongoose = require('mongoose');
-const cors = require('cors');
-const express = require('express');
-const PORT = process.env.PORT || 5001;
-const { logger } = require('./middleware/logEvents');
-const errorHandler = require('./middleware/errorHandler');
-const connectDB = require('./config/dbConn');
-const cookieParser = require('cookie-parser');
-const corsOptions = require('./config/corsOptions')
-const app = express();
-const verifyJWT = require('./middleware/verifyJWT')
+require("dotenv").config({ quiet: true });
+const mongoose = require("mongoose");
+const { assertEnv } = require("./config/env");
+const connectDB = require("./config/dbConn");
 
-// Add database
-connectDB();
+const PORT = Number(process.env.PORT) || 5001;
 
-app.use(logger)
+const start = async () => {
+  try {
+    assertEnv();
+    await connectDB();
+    console.log("Connected to MongoDB");
+  } catch (error) {
+    console.error("Failed to start server:", error.message);
+    process.exit(1);
+  }
 
-// CRITICAL: CORS must be the FIRST middleware - using simple config for development
-app.use(cors(corsOptions));
-app.options(/.*/, cors(corsOptions)); // preflight OPTIONS request for all routes
+  const app = require("./app");
+  const server = app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
 
-// Other middlewares
-app.use(express.urlencoded({ extended: false })); // form data
-app.use(express.json()); // json
+  const shutdown = (signal) => {
+    console.log(`${signal} received, shutting down`);
+    server.close(() => mongoose.connection.close().finally(() => process.exit(0)));
+    setTimeout(() => process.exit(1), 10000).unref();
+  };
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
+};
 
-app.use(cookieParser()); // cookies (refresh token)
+mongoose.connection.on("error", (err) => console.error("MongoDB error:", err.message));
+mongoose.connection.on("disconnected", () => console.warn("MongoDB disconnected"));
 
-// Routes
-app.use('/register', require('./routes/register'));
-app.use('/login', require('./routes/login'));
-app.use("/refresh", require('./routes/refresh'))
-app.use("/logout", require('./routes/logout'))
-
-app.use(verifyJWT)
-
-app.use('/semester', require('./routes/semester'))
-app.use('/courses', require('./routes/courses'))
-app.use('/attendance', require('./routes/attendance'))
-app.use('/debug', require('./routes/debug'))
-
-
-app.use(errorHandler);
-
-mongoose.connection.once('open', () => {
-    console.log('Connected to MongoDB');
-    app.listen(PORT, () => {
-        console.log(`Server running on Port ${PORT}`);
-    });
-});
+start();

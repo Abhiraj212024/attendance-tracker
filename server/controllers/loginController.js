@@ -1,53 +1,35 @@
-const bcrypt = require('bcrypt')
-const User = require('../models/User')
-const jwt = require('jsonwebtoken')
+const bcrypt = require("bcrypt");
+const User = require("../models/User");
+const { refreshCookieOptions, REFRESH_COOKIE } = require("../config/cookies");
+const { signAccessToken, signRefreshToken, addSession, publicUser } = require("../utils/tokens");
+const { normalizeEmail, EMAIL_COLLATION } = require("../utils/validation");
+
+// Used to keep response time similar whether or not the email exists.
+const DUMMY_HASH = bcrypt.hashSync("timing-equaliser-not-a-real-password", 12);
 
 const handleLogin = async (req, res) => {
-    const { email, password } = req.body;
-    
-    if(!email || !password) return res.status(400).json({
-        'message': 'email and password are required'
-    })
+  const { email, password } = req.body || {};
+  const cleanEmail = normalizeEmail(email);
 
-    // find the user in db
-    const foundUser = await User.findOne({email}).exec()
+  if (!cleanEmail || typeof password !== "string" || !password) {
+    return res.status(400).json({ message: "Email and password are required" });
+  }
 
-    if(!foundUser) return res.sendStatus(401);
+  const foundUser = await User.findOne({ email: cleanEmail }).collation(EMAIL_COLLATION);
+  const match = await bcrypt.compare(password, foundUser?.password || DUMMY_HASH);
 
-    try {
-        // match the input password
-        const match = await bcrypt.compare(password, foundUser.password)
-        if(!match) return res.status(401).json({
-            'message': 'password did not match'
-        })
+  if (!foundUser || !match) {
+    return res.status(401).json({ message: "Invalid email or password" });
+  }
 
-        // password matched: create access and refresh token
-        const accessToken = jwt.sign(
-                                {
-                                    UserInfo: {
-                                    id: foundUser._id,
-                                    email: foundUser.email
-                                    }
-                                },
-                                process.env.ACCESS_TOKEN_SECRET,
-                                { expiresIn: "10m" }
-                            )
+  const accessToken = signAccessToken(foundUser);
+  const refreshToken = signRefreshToken(foundUser);
 
-        const refreshToken = jwt.sign({'email': foundUser.email}, process.env.REFRESH_TOKEN_SECRET, { expiresIn: '1d' })
+  addSession(foundUser, refreshToken);
+  await foundUser.save();
 
-        // save the updated user to database
-        foundUser.refreshToken = refreshToken
-        await foundUser.save()
+  res.cookie(REFRESH_COOKIE, refreshToken, refreshCookieOptions);
+  res.json({ accessToken, user: publicUser(foundUser) });
+};
 
-
-        const cookieAge = 24 * 60 * 60 * 1000 // cookie age: 1d
-
-        res.cookie('jwt', refreshToken, { httpOnly: true, maxAge: cookieAge, sameSite: 'strict', secure: false }) // set secure to true in production
-        res.json({ accessToken })
-    } catch (error) {
-        console.log(error)
-        return res.sendStatus(500)
-    }
-}
-
-module.exports = { handleLogin }
+module.exports = { handleLogin };

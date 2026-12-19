@@ -1,86 +1,102 @@
-import api from '../services/api'
-import { useState } from 'react'
-import { useNavigate, Link } from 'react-router-dom'
-import styles from '../styles/auth.module.css'
-export default function Register(){
-    const navigate = useNavigate()
-    
-    const [email, setEmail] = useState("")
-    const [name, setName] = useState("")
-    const [password, setPassword] = useState("")
-    const [error, setError] = useState("")
-    const [loading, setLoading] = useState(false)
+import { useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import useAuth from "../auth/useAuth";
+import AuthLayout from "../components/AuthLayout";
+import { Alert } from "../components/ui";
+import { getErrorMessage } from "../api/client";
 
-    const handleSubmit = async (e) => {
-        e.preventDefault()
-        setError("")
-        setLoading(true)
+const MIN_PASSWORD = 8;
 
-        try {
-            await api.post('/register', {
-                name,
-                email,
-                password
-            })
-            console.log("Registration successful")
-            navigate('/login')
+export default function Register() {
+  const { register, login } = useAuth();
+  const navigate = useNavigate();
+  const [form, setForm] = useState({ name: "", email: "", password: "", confirm: "" });
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
-        } catch (err) {
-            if (!err.response) {
-                setError("No server response")
-            } else if (err.response.status === 409) {
-                setError("Email already exists")
-            } else {
-                setError("Registration failed")
-            }
-        } finally {
-            setLoading(false)
-        }
+  const update = (field) => (e) => setForm((f) => ({ ...f, [field]: e.target.value }));
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError("");
+
+    if (form.password.length < MIN_PASSWORD) {
+      setError(`Password must be at least ${MIN_PASSWORD} characters.`);
+      return;
+    }
+    if (form.password !== form.confirm) {
+      setError("Passwords don't match.");
+      return;
     }
 
-    return (
-        <div className={styles.container}>
-            <form className={styles.card} onSubmit={handleSubmit}>
-                <h1>Register</h1>
-                <p className={styles.tagline}>
-                Start tracking your academic attendance in one place.
-                </p>
-                {error && <p className={styles.error}>{error}</p>}
+    setSubmitting(true);
+    try {
+      await register({ name: form.name.trim(), email: form.email.trim(), password: form.password });
+    } catch (err) {
+      setError(getErrorMessage(err, "Could not create your account. Please try again."));
+      setSubmitting(false);
+      return;
+    }
 
-            <input
-            type="text"
-            placeholder="Name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            required
-            />
+    try {
+      await login(form.email.trim(), form.password);
+    } catch {
+      navigate("/login", { replace: true, state: { notice: "Account created. Please log in." } });
+    }
+  };
 
-            <input
-            type="email"
-            placeholder="Email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-            />
+  return (
+    <AuthLayout
+      title="Create your account"
+      subtitle="Track attendance for every course in one place."
+      footer={
+        <>
+          Already have an account? <Link to="/login">Log in</Link>
+        </>
+      }
+    >
+      <form className="form" onSubmit={handleSubmit}>
+        <Alert>{error}</Alert>
 
-            <input
+        <label className="field">
+          <span>Name</span>
+          <input type="text" autoComplete="name" maxLength={80} value={form.name} onChange={update("name")} required autoFocus />
+        </label>
+
+        <label className="field">
+          <span>Email</span>
+          <input type="email" autoComplete="email" value={form.email} onChange={update("email")} required />
+        </label>
+
+        <label className="field">
+          <span>Password</span>
+          <input
             type="password"
-            placeholder="Password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            autoComplete="new-password"
+            minLength={MIN_PASSWORD}
+            maxLength={72}
+            value={form.password}
+            onChange={update("password")}
             required
-            />
+          />
+          <small className="field-hint">At least {MIN_PASSWORD} characters.</small>
+        </label>
 
-            <button disabled={loading}>
-            {loading ? "Registering..." : "Register"}
-            </button>
-            <p className={styles.switch}>
-                Already have an account?{" "}
-                <Link to="/login">Login</Link>
-            </p>
+        <label className="field">
+          <span>Confirm password</span>
+          <input
+            type="password"
+            autoComplete="new-password"
+            value={form.confirm}
+            onChange={update("confirm")}
+            required
+          />
+        </label>
 
-            </form>
-            
-        </div>
-    )
+        <button className="btn btn-primary btn-block" disabled={submitting}>
+          {submitting ? "Creating account…" : "Create account"}
+        </button>
+      </form>
+    </AuthLayout>
+  );
 }

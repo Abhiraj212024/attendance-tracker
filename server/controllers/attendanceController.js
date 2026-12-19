@@ -1,455 +1,143 @@
-const { getDay, addDays } = require("date-fns");
 const AttendanceDay = require("../models/AttendanceDay");
 const Course = require("../models/Course");
-const { normalizedDateOnly } = require("../utils/normalizedDate");
-const { rebuildSingleDay } = require("../services/attendanceRebuilder");
+const User = require("../models/User");
+const { WEEKDAYS, parseDateStr, daysBetween, serverToday } = require("../utils/dates");
+const { isObjectId, isNonNegInt } = require("../utils/validation");
+const { resolveDay, serializeDay, toRecords, computeDashboard } = require("../services/attendance");
 
+const MAX_RANGE_DAYS = 100;
+const MAX_COUNT = Course.MAX_CLASSES_PER_DAY;
 
-const getWeekday = (day_idx) => {
-  const days = [
-    "sunday",
-    "monday",
-    "tuesday",
-    "wednesday",
-    "thursday",
-    "friday",
-    "saturday",
-  ];
-  return days[day_idx];
-};
+const loadCourses = (userId) => Course.find({ user: userId }).select("code name schedule").sort({ code: 1 }).lean();
 
-/* =========================
-   GET SINGLE ATTENDANCE DAY
-   ========================= */
+/* GET /attendance/:date — the resolved attendance for one day */
 const getAttendanceDate = async (req, res) => {
-  const date = req.params.date;
+  const date = parseDateStr(req.params.date);
+  if (!date) return res.status(400).json({ message: "Invalid date (expected YYYY-MM-DD)" });
 
-  // CHANGE 1: Validate as date-only string (no Date parsing)
-  const normalizedDate = normalizedDateOnly(date);
-  if (!normalizedDate) {
-    return res.status(400).json({ message: "Invalid date format (YYYY-MM-DD)" });
-  }
+  const [courses, stored] = await Promise.all([
+    loadCourses(req.user),
+    AttendanceDay.findOne({ user: req.user, date }).lean(),
+  ]);
 
-  try {
-    const foundDay = await AttendanceDay.findOne({
-      user: req.user,
-      date: normalizedDate,
-    }).populate("records.course", "code name");
-
-    if (foundDay) {
-      return res.json(foundDay);
-    }
-
-    // CHANGE 2: Only now create Date object (locked to midnight)
-    const jsDate = new Date(normalizedDate + "T00:00:00");
-
-    // CHANGE 3: Apply override safely
-    const overrideDay = req.query.override;
-    const appliedDay = overrideDay || getWeekday(getDay(jsDate));
-
-    const courses = await Course.find({ user: req.user });
-
-    // CHANGE 4: Records store ObjectId only (schema-consistent)
-    const records = courses
-      .filter((course) => course.schedule[appliedDay] > 0)
-      .map((course) => ({
-        course: course._id,
-        status: "attended",
-        count: course.schedule[appliedDay],
-      }));
-
-    // CHANGE 5: Build mongoose doc and populate (no fake embedded objects)
-    const tempDay = new AttendanceDay({
-      user: req.user,
-      date: normalizedDate,
-      isHoliday: false,
-      overrideDay: overrideDay || null,
-      records,
-    });
-
-    await tempDay.populate("records.course", "code name");
-
-    res.json(tempDay);
-  } catch (error) {
-    console.error(error);
-    res.sendStatus(500);
-  }
+  res.json(serializeDay(resolveDay(courses, date, stored)));
 };
 
-/* ======================
-   CREATE ATTENDANCE DAY
-   ====================== */
-const postAttendance = async (req, res) => {
-  const { date, isHoliday, overrideDay, records } = req.body;
-
-  // CHANGE 6: Validate date string directly
-  const normalizedDate = normalizedDateOnly(date);
-  if (!normalizedDate || !Array.isArray(records)) {
-    return res
-      .status(400)
-      .json({ message: "Date (YYYY-MM-DD) and records array are required" });
-  }
-
-  try {
-    const existing = await AttendanceDay.findOne({
-      user: req.user,
-      date: normalizedDate,
-    });
-
-    if (existing) {
-      return res
-        .status(409)
-        .json({ message: "Attendance already exists for this date" });
-    }
-
-    const userCourses = await Course.find({ user: req.user });
-    const validCourseIds = new Set(
-      userCourses.map((course) => course._id.toString())
-    );
-
-    // strip bad records
-    const cleanedRecords = records.filter(r => r && r.course)
-
-    // CHANGE 7: Correct, safe validation
-    for (const record of cleanedRecords) {
-      const courseId = record.course?._id || record.course;
-      const { status, count } = record;
-
-      if (!validCourseIds.has(courseId?.toString())) {
-        return res.status(400).json({ message: "Invalid course in records" });
-      }
-
-      if (!["attended", "missed", "cancelled"].includes(status)) {
-        return res.status(400).json({ message: "Invalid status" });
-      }
-
-      if (!Number.isInteger(count) || count < 1) {
-        return res
-          .status(400)
-          .json({ message: "Count must be a positive integer" });
-      }
-    }
-
-    await AttendanceDay.create({
-      user: req.user,
-      date: normalizedDate,
-      isHoliday: !!isHoliday,
-      overrideDay: overrideDay || null,
-      records,
-    });
-
-    res.sendStatus(201);
-  } catch (error) {
-    console.error(error);
-    res.sendStatus(500);
-  }
-};
-
-/* ======================
-   UPDATE ATTENDANCE DAY
-   ====================== */
+/* PUT /attendance/:date — create or replace the stored attendance for one day */
 const putAttendanceDate = async (req, res) => {
-  const date = req.params.date;
-  const { isHoliday, overrideDay, records } = req.body;
+  const date = parseDateStr(req.params.date);
+  if (!date) return res.status(400).json({ message: "Invalid date (expected YYYY-MM-DD)" });
 
-  // CHANGE 8: Validate date string directly
-  const normalizedDate = normalizedDateOnly(date);
-  if (!normalizedDate || !Array.isArray(records)) {
-    return res
-      .status(400)
-      .json({ message: "Valid date and records array are required" });
+  const { isHoliday = false, overrideDay = null, classes = [] } = req.body || {};
+
+  if (typeof isHoliday !== "boolean") {
+    return res.status(400).json({ message: "isHoliday must be true or false" });
+  }
+  if (overrideDay !== null && !WEEKDAYS.includes(overrideDay)) {
+    return res.status(400).json({ message: "Invalid timetable override" });
+  }
+  if (!Array.isArray(classes) || classes.length > 100) {
+    return res.status(400).json({ message: "classes must be an array" });
   }
 
-  try {
-    let foundDay = await AttendanceDay.findOne({
-      user: req.user,
-      date: normalizedDate,
-    });
+  const courses = await loadCourses(req.user);
+  const owned = new Set(courses.map((c) => String(c._id)));
+  const counts = new Map();
 
-    if (!foundDay) {
-      foundDay = new AttendanceDay({
-        user: req.user,
-        date: normalizedDate,
-      });
+  for (const entry of classes) {
+    const courseId = entry?.course?._id ?? entry?.course;
+    if (!isObjectId(courseId) || !owned.has(courseId)) {
+      return res.status(400).json({ message: "Unknown course in classes" });
     }
-
-    const userCourses = await Course.find({ user: req.user });
-    const validCourseIds = new Set(
-      userCourses.map((course) => course._id.toString())
-    );
-
-    // strip bad records
-    const cleanedRecords = records.filter(r => r && r.course)
-
-    // CHANGE 9: Unified validation
-    for (const record of cleanedRecords) {
-      const courseId = record.course?._id || record.course;
-      const { status, count } = record;
-
-      if (!validCourseIds.has(courseId?.toString())) {
-        return res.status(400).json({ message: "Invalid course in records" });
-      }
-
-      if (!["attended", "missed", "cancelled"].includes(status)) {
-        return res.status(400).json({ message: "Invalid status" });
-      }
-
-      if (!Number.isInteger(count) || count < 1) {
-        return res
-          .status(400)
-          .json({ message: "Count must be a positive integer" });
-      }
+    if (counts.has(courseId)) {
+      return res.status(400).json({ message: "Each course may appear only once" });
     }
-
-    foundDay.isHoliday = !!isHoliday;
-    foundDay.overrideDay = overrideDay || null;
-    foundDay.records = records;
-
-    await foundDay.save();
-
-    res.sendStatus(204);
-  } catch (error) {
-    console.error(error);
-    res.sendStatus(500);
+    const { attended = 0, missed = 0, cancelled = 0 } = entry;
+    if (![attended, missed, cancelled].every((n) => isNonNegInt(n, MAX_COUNT))) {
+      return res.status(400).json({ message: `Class counts must be whole numbers between 0 and ${MAX_COUNT}` });
+    }
+    counts.set(courseId, { attended, missed, cancelled });
   }
+
+  // Normalise against the timetable so stored data always matches the schedule.
+  const resolved = resolveDay(courses, date, { isHoliday, overrideDay }, counts);
+
+  await AttendanceDay.findOneAndUpdate(
+    { user: req.user, date },
+    { $set: { isHoliday, overrideDay, records: toRecords(resolved.classes) } },
+    { upsert: true, runValidators: true }
+  );
+
+  res.json(serializeDay({ ...resolved, recorded: true }));
 };
 
-/* ==========================
-   GET RANGE (MONTH VIEW)
-   ========================== */
+/* DELETE /attendance/:date — reset a day back to the default (all attended) */
+const deleteAttendanceDate = async (req, res) => {
+  const date = parseDateStr(req.params.date);
+  if (!date) return res.status(400).json({ message: "Invalid date (expected YYYY-MM-DD)" });
+
+  await AttendanceDay.deleteOne({ user: req.user, date });
+  const courses = await loadCourses(req.user);
+  res.json(serializeDay(resolveDay(courses, date, null)));
+};
+
+/* GET /attendance?start&end — summaries of stored days, for calendar markers */
 const getAttendanceRange = async (req, res) => {
-  const { start, end } = req.query;
+  const start = parseDateStr(req.query.start);
+  const end = parseDateStr(req.query.end);
 
-  // CHANGE 10: No Date parsing for ranges
-  const startNormalized = normalizedDateOnly(start);
-  const endNormalized = normalizedDateOnly(end);
-
-  if (!startNormalized || !endNormalized) {
-    return res
-      .status(400)
-      .json({ message: "Invalid start or end date (YYYY-MM-DD)" });
+  if (!start || !end || start > end) {
+    return res.status(400).json({ message: "Invalid start or end date (expected YYYY-MM-DD)" });
+  }
+  if (daysBetween(start, end) > MAX_RANGE_DAYS) {
+    return res.status(400).json({ message: `Range can be at most ${MAX_RANGE_DAYS} days` });
   }
 
-  try {
-    const days = await AttendanceDay.find({
-      user: req.user,
-      date: { $gte: startNormalized, $lte: endNormalized },
-    })
-      .sort({ date: 1 })
-      .select("date isHoliday overrideDay")
-      .lean();
+  const [courses, days] = await Promise.all([
+    loadCourses(req.user),
+    AttendanceDay.find({ user: req.user, date: { $gte: start, $lte: end } }).sort({ date: 1 }).lean(),
+  ]);
 
-    res.json(days);
-  } catch (error) {
-    console.error(error);
-    res.sendStatus(500);
-  }
-};
-
-const rebuildAttendanceDay = async (req, res) => {
-  const date = req.params.date;
-  const { overrideDay } = req.body;
-
-  const normalizedDate = normalizedDateOnly(date);
-  if (!normalizedDate) {
-    return res.status(400).json({ message: "Invalid date" });
-  }
-
-  try {
-    // apply override before rebuild
-    let day = await AttendanceDay.findOne({ user: req.user, date: normalizedDate });
-
-    if (day) {
-      day.overrideDay = overrideDay || null;
-      day.isHoliday = false;
-      await day.save();
-    }
-
-    await rebuildSingleDay(req.user, normalizedDate);
-
-    const rebuilt = await AttendanceDay.findOne({
-      user: req.user,
-      date: normalizedDate
-    }).populate("records.course", "code name");
-
-    res.json(rebuilt);
-
-  } catch (e) {
-    console.error(e);
-    res.sendStatus(500);
-  }
-};
-
-const getDashboardMetrics = async (req, res) => {
-  const { start, end } = req.query;
-
-  const startNormalized = normalizedDateOnly(start);
-  const endNormalized = normalizedDateOnly(end);
-
-  if (!startNormalized || !endNormalized) {
-    return res.status(400).json({ message: "Invalid start or end date" });
-  }
-
-  try {
-    const courses = await Course.find({ user: req.user }).lean();
-    const attendanceDays = await AttendanceDay.find({
-      user: req.user,
-      date: { $gte: startNormalized, $lte: endNormalized }
-    }).populate("records.course", "code name").lean();
-
-    const attendanceMap = new Map();
-    attendanceDays.forEach(d => attendanceMap.set(d.date, d));
-
-    const metrics = {};
-    courses.forEach(course => {
-      metrics[course._id.toString()] = {
-        courseId: course._id,
-        code: course.code,
-        name: course.name,
-        attended: 0,
-        total: 0,
-        missed: 0,
-        cancelled: 0,
-        maxAttended: 0,
-        maxTotal: 0
-      };
-    });
-
-    // Get today as YYYY-MM-DD string (server's local time)
-    const now = new Date();
-    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    
-    console.log('\n=== DASHBOARD DEBUG ===');
-    console.log('Today:', todayStr);
-    console.log('Semester:', startNormalized, 'to', endNormalized);
-    console.log('Stored days:', attendanceDays.length);
-    console.log('Stored dates:', attendanceDays.map(d => d.date).sort());
-    console.log('======================\n');
-
-    // FIX: Parse the normalized date strings directly to ensure correct start
-    let cur = new Date(startNormalized + "T12:00:00"); // Use noon to avoid timezone issues
-    const endDate = new Date(endNormalized + "T12:00:00");
-
-    let debugDayCount = 0;
-    const debugDays = [];
-
-    while (cur <= endDate) {
-      const iso = cur.toISOString().split("T")[0];
-      const stored = attendanceMap.get(iso);
-
-      let appliedDay = getWeekday(getDay(cur));
-      let isHoliday = false;
-
-      if (stored) {
-        isHoliday = stored.isHoliday;
-        appliedDay = stored.overrideDay || appliedDay;
-      }
-
-      // ✅ FIX: Compare date strings - future is AFTER today
-      const isFuture = iso > todayStr;
-
-      // Debug first course for first 20 days
-      if (debugDayCount < 20 && courses.length > 0) {
-        const firstCourse = courses[0];
-        const scheduled = firstCourse.schedule[appliedDay] || 0;
-        debugDays.push({
-          date: iso,
-          day: appliedDay,
-          stored: !!stored,
-          isFuture,
-          scheduled,
-          isHoliday
-        });
-        debugDayCount++;
-      }
-
-      if (!isHoliday) {
-        for (const course of courses) {
-          const cid = course._id.toString();
-          const scheduled = course.schedule[appliedDay] || 0;
-
-          if (scheduled <= 0) continue;
-
-          // Always add to max (includes future potential)
-          metrics[cid].maxTotal += scheduled;
-          metrics[cid].maxAttended += scheduled;
-
-          if (stored && stored.records) {
-            // Day exists in DB - use actual data
-            const rec = stored.records.find(r => {
-              if (!r.course || !r.course._id) return false;
-              return r.course._id.toString() === cid;
-            });
-
-            if (rec) {
-              // Found a record for this course
-              if (rec.status === "cancelled") {
-                // Cancelled - remove from totals
-                metrics[cid].maxTotal -= rec.count;
-                metrics[cid].maxAttended -= rec.count;
-                metrics[cid].cancelled += rec.count;
-              } else {
-                // Attended or Missed - count toward current
-                metrics[cid].total += rec.count;
-                if (rec.status === "attended") {
-                  metrics[cid].attended += rec.count;
-                } else if (rec.status === "missed") {
-                  metrics[cid].missed += rec.count;
-                }
-              }
-            } else {
-              // Course not in records (overridden out) - remove from max
-              metrics[cid].maxTotal -= scheduled;
-              metrics[cid].maxAttended -= scheduled;
-            }
-          } else if (!isFuture) {
-            // ✅ CRITICAL: Past/today, not in DB → assume fully attended
-            metrics[cid].total += scheduled;
-            metrics[cid].attended += scheduled;
-          }
-          // ✅ Future days: already counted in max, don't count in current
-        }
-      }
-
-      cur = addDays(cur, 1);
-    }
-
-    const output = Object.values(metrics).map(c => {
-      const currentPct = c.total === 0 ? 0 : (c.attended / c.total) * 100;
-      const maxPct = c.maxTotal === 0 ? 0 : ((c.maxAttended - c.missed) / c.maxTotal) * 100;
-
+  res.json(
+    days.map((stored) => {
+      const day = resolveDay(courses, stored.date, stored);
       return {
-        courseId: c.courseId,
-        code: c.code,
-        name: c.name,
-        attended: c.attended,
-        total: c.total,
-        missed: c.missed,
-        cancelled: c.cancelled,
-        maxAttended: c.maxAttended,
-        maxTotal: c.maxTotal,
-        currentPercentage: Number(currentPct.toFixed(2)),
-        maxPossiblePercentage: Number(maxPct.toFixed(2))
+        date: day.date,
+        isHoliday: day.isHoliday,
+        overrideDay: day.overrideDay,
+        missed: day.classes.reduce((sum, c) => sum + c.missed, 0),
+        cancelled: day.classes.reduce((sum, c) => sum + c.cancelled, 0),
       };
-    });
-
-    console.log('Sample output:', output[0]);
-    console.log('\n=== DAY-BY-DAY DEBUG (CS2030) ===');
-    console.table(debugDays);
-    console.log('==================================\n');
-
-    res.json({ courses: output });
-
-  } catch (e) {
-    console.error('Dashboard error:', e);
-    res.sendStatus(500);
-  }
+    })
+  );
 };
+
+/* GET /attendance/dashboard?today=YYYY-MM-DD — per-course metrics for the semester */
+const getDashboardMetrics = async (req, res) => {
+  // The client sends its local date so "today" matches the user's timezone.
+  const today = parseDateStr(req.query.today) || serverToday();
+
+  const user = await User.findById(req.user).select("semester").lean();
+  const semester = user?.semester?.start && user?.semester?.end ? user.semester : null;
+
+  if (!semester) return res.json({ semester: null, today, courses: [] });
+
+  const [courses, days] = await Promise.all([
+    loadCourses(req.user),
+    AttendanceDay.find({ user: req.user, date: { $gte: semester.start, $lte: semester.end } }).lean(),
+  ]);
+
+  res.json({
+    semester: { start: semester.start, end: semester.end },
+    today,
+    courses: computeDashboard(courses, days, semester, today),
+  });
+};
+
 module.exports = {
   getAttendanceDate,
-  postAttendance,
   putAttendanceDate,
+  deleteAttendanceDate,
   getAttendanceRange,
-  rebuildAttendanceDay,
-  getDashboardMetrics
+  getDashboardMetrics,
 };

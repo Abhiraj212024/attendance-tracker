@@ -1,32 +1,52 @@
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { createBrowserRouter, Navigate, RouterProvider, useRouteError, Link } from "react-router-dom";
+import { ProtectedLayout, PublicOnlyRoute } from "./components/routes";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
 import Dashboard from "./pages/Dashboard";
-import ProtectedRoute from "./components/ProtectedRoute";
-import MyCourses from "./pages/MyCourses";
-import AttendanceCalendar from "./pages/AttendanceCalendar";
-import { AttendanceProvider } from "./context/AttendanceContext"; // NEW IMPORT
+import Courses from "./pages/Courses";
+import CalendarPage from "./pages/Calendar";
+
+function RouteError() {
+  const error = useRouteError();
+  console.error(error);
+  return (
+    <div className="full-page-center">
+      <div className="empty-state">
+        <h3>Something went wrong</h3>
+        <p>An unexpected error occurred. Please reload the page.</p>
+        <Link className="btn btn-primary" to="/" reloadDocument>
+          Back to dashboard
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+const router = createBrowserRouter([
+  {
+    errorElement: <RouteError />,
+    children: [
+      {
+        element: <PublicOnlyRoute />,
+        children: [
+          { path: "/login", element: <Login /> },
+          { path: "/register", element: <Register /> },
+        ],
+      },
+      {
+        element: <ProtectedLayout />,
+        children: [
+          { path: "/", element: <Dashboard /> },
+          { path: "/calendar", element: <CalendarPage /> },
+          { path: "/courses", element: <Courses /> },
+          { path: "/attendance", element: <Navigate to="/calendar" replace /> },
+        ],
+      },
+      { path: "*", element: <Navigate to="/" replace /> },
+    ],
+  },
+]);
 
 export default function App() {
-  return (
-    <BrowserRouter>
-      <AttendanceProvider> {/* NEW: Wrap routes with provider */}
-        <Routes>
-          <Route path="/login" element={<Login />} />
-          <Route path="/register" element={<Register />} />
-          <Route path='/courses' element={<MyCourses />} />
-          <Route path='/attendance' element={<AttendanceCalendar />}/>
-
-          <Route
-            path="/"
-            element={
-              <ProtectedRoute>
-                <Dashboard />
-              </ProtectedRoute>
-            }
-          />
-        </Routes>
-      </AttendanceProvider> {/* NEW: Close provider */}
-    </BrowserRouter>
-  );
+  return <RouterProvider router={router} />;
 }

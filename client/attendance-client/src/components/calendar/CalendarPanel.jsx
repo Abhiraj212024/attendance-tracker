@@ -1,41 +1,51 @@
 import Calendar from "react-calendar";
 import "react-calendar/dist/Calendar.css";
-import { toLocalISO } from "../../utils/date";
-export default function CalendarPanel({
-  selectedDate,
-  onSelect,
-  semester,
-  monthData,
-  onMonthChange
-}) {
+import { fromISODate, toISODate } from "../../lib/dates";
+
+const markerFor = (info) => {
+  if (!info) return null;
+  if (info.isHoliday) return "holiday";
+  if (info.missed > 0) return "missed";
+  if (info.cancelled > 0) return "cancelled";
+  return "recorded";
+};
+
+export default function CalendarPanel({ selected, semester, activeStart, markers, onSelect, onActiveStartChange }) {
   return (
-    <div className="calendar-left">
-      <h2>Semester Calendar</h2>
-
+    <section className="card calendar-card" aria-label="Calendar">
       <Calendar
-        value={selectedDate}
-        onClickDay={onSelect}
-        minDate={semester.start}
-        maxDate={semester.end}
-
-        tileDisabled={({date}) => 
-          date < semester.start || date > semester.end
-        }
-
+        value={fromISODate(selected)}
+        activeStartDate={activeStart}
+        onClickDay={(date) => onSelect(toISODate(date))}
         onActiveStartDateChange={({ activeStartDate }) => {
-          onMonthChange(activeStartDate);
-          onSelect(activeStartDate);
+          if (activeStartDate) onActiveStartChange(activeStartDate);
         }}
-
-        tileClassName={({ date }) => {
-          const key = toLocalISO(date).split("T")[0];
-
-          if (monthData?.[key]?.isHoliday) return "tile-holiday";
-          if (monthData?.[key]) return "tile-filled";
-
-          return null;
+        minDate={fromISODate(semester.start)}
+        maxDate={fromISODate(semester.end)}
+        minDetail="year"
+        prev2Label={null}
+        next2Label={null}
+        tileContent={({ date, view }) => {
+          if (view !== "month") return null;
+          const kind = markerFor(markers[toISODate(date)]);
+          return kind ? <span className={`tile-dot dot-${kind}`} aria-hidden="true" /> : null;
         }}
       />
-    </div>
+
+      <ul className="legend">
+        <li>
+          <span className="tile-dot dot-recorded" /> Saved
+        </li>
+        <li>
+          <span className="tile-dot dot-missed" /> Missed a class
+        </li>
+        <li>
+          <span className="tile-dot dot-cancelled" /> Cancellation
+        </li>
+        <li>
+          <span className="tile-dot dot-holiday" /> Holiday
+        </li>
+      </ul>
+    </section>
   );
 }

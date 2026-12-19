@@ -1,24 +1,38 @@
-import { useContext } from "react";
-import { AuthContext } from "../context/AuthContext";
-import "../styles/Navbar.css";
+import { NavLink } from "react-router-dom";
+import useAuth from "../auth/useAuth";
+import Logo from "./Logo";
+
+const links = [
+  { to: "/", label: "Dashboard", end: true },
+  { to: "/calendar", label: "Calendar" },
+  { to: "/courses", label: "Courses" },
+];
 
 export default function Navbar() {
-  const { logout } = useContext(AuthContext);
+  const { user, logout } = useAuth();
 
   return (
     <nav className="navbar">
-      <div className="navbar-top">
-        <div className="navbar-brand">Attendance Tracker</div>
+      <div className="navbar-inner">
+        <NavLink to="/" className="navbar-brand">
+          <Logo />
+          <span>Attendance Tracker</span>
+        </NavLink>
 
-        <button className="navbar-logout" onClick={logout}>
-          Logout
-        </button>
-      </div>
+        <div className="navbar-links">
+          {links.map((l) => (
+            <NavLink key={l.to} to={l.to} end={l.end} className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}>
+              {l.label}
+            </NavLink>
+          ))}
+        </div>
 
-      <div className="navbar-links">
-        <a href="/">Home</a>
-        <a href="/courses">My Courses</a>
-        <a href="/attendance">Calendar</a>
+        <div className="navbar-user">
+          {user?.name && <span className="navbar-name" title={user.email}>{user.name}</span>}
+          <button type="button" className="btn btn-ghost btn-sm" onClick={logout}>
+            Log out
+          </button>
+        </div>
       </div>
     </nav>
   );
